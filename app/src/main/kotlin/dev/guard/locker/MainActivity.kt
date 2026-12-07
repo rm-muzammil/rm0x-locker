@@ -241,11 +241,7 @@ class AppGuardService : Service() {
         // 5. Block ColorOS App & Permission managers unless 20s Settings helper window is active
         val blockedSystemPackages = setOf(
             "com.oplus.appmanager",
-            "com.coloros.appmanager",
-            "com.oplus.securitypermission",
-            "com.coloros.securitypermission",
-            "com.oplus.safecenter",
-            "com.coloros.safecenter"
+            "com.coloros.appmanager"
         )
         if (pkg in blockedSystemPackages && !LockState.isSettingsWindowActive(this)) {
             return "App & Permission manager locked.\nConnect laptop ADB to unlock."
