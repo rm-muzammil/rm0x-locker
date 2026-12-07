@@ -179,10 +179,12 @@ class AppGuardService : Service() {
     }
 
     private fun getBlockReason(pkg: String, clsRaw: String): String? {
+        // 1. Block Google Play Store UI while keeping Play Integrity active
         if (pkg == "com.android.vending") {
             return "Google Play Store is locked.\nConnect laptop ADB to unlock."
         }
 
+        // 2. Allow Gemini inside Google App, block Search/Discover feed UI
         if (pkg == "com.google.android.googlequicksearchbox") {
             val cls = clsRaw.lowercase()
             val isGemini = cls.contains("assistant") ||
@@ -196,6 +198,7 @@ class AppGuardService : Service() {
             }
         }
 
+        // 3. Block ColorOS separate App Management, Permission, and APK Installer packages
         val blockedSystemPackages = setOf(
             "com.oplus.appmanager",
             "com.coloros.appmanager",
@@ -210,22 +213,10 @@ class AppGuardService : Service() {
             return "App & Permission manager locked.\nConnect laptop ADB to unlock."
         }
 
+        // 4. Keep general Settings, About Device & Developer Options open; only block Device Admin screen
         if (pkg == "com.android.settings" || pkg == "com.oplus.settings" || pkg == "com.coloros.settings") {
-            val cls = clsRaw.lowercase()
-            val isAllowedSettingsScreen =
-                cls.endsWith(".settings") ||
-                cls.contains("settingshomepage") ||
-                cls.contains("developmentsettings") ||
-                cls.contains("wifi") ||
-                cls.contains("bluetooth") ||
-                cls.contains("sound") ||
-                cls.contains("display") ||
-                cls.contains("battery") ||
-                cls.contains("power") ||
-                cls.contains("search")
-
-            if (!isAllowedSettingsScreen) {
-                return "Protected Settings page.\nConnect laptop ADB to unlock."
+            if (clsRaw.lowercase().contains("deviceadmin")) {
+                return "Device Admin screen locked.\nConnect laptop ADB to unlock."
             }
         }
 
