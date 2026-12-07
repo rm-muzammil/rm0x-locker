@@ -29,12 +29,14 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
 object LockState {
     private const val PREFS = "rm0x_guard_prefs"
     private const val KEY_UNLOCK_UNTIL = "unlock_until_ms"
+    private const val KEY_SETTINGS_UNTIL = "settings_until_ms"
 
     fun isLocked(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -53,7 +55,21 @@ object LockState {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putLong(KEY_UNLOCK_UNTIL, 0L)
+            .putLong(KEY_SETTINGS_UNTIL, 0L)
             .apply()
+    }
+
+    fun allowSettingsWindowForSeconds(context: Context, seconds: Int) {
+        val durationMs = seconds.coerceIn(5, 30) * 1_000L
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_SETTINGS_UNTIL, System.currentTimeMillis() + durationMs)
+            .apply()
+    }
+
+    fun isSettingsWindowActive(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return System.currentTimeMillis() < prefs.getLong(KEY_SETTINGS_UNTIL, 0L)
     }
 
     fun remainingSeconds(context: Context): Long {
@@ -198,25 +214,51 @@ class AppGuardService : Service() {
             }
         }
 
-        // 3. Block ColorOS separate App Management, Permission, and APK Installer packages
+        // 3. Direct block on browsers and YouTube even if re-enabled
+        val blockedMediaAndBrowsers = setOf(
+            "com.android.chrome",
+            "com.heytap.browser",
+            "com.coloros.browser",
+            "com.google.android.youtube",
+            "com.google.android.apps.youtube.music",
+            "org.mozilla.firefox",
+            "com.brave.browser",
+            "com.opera.browser",
+            "com.opera.mini.native",
+            "com.microsoft.emmx",
+            "com.duckduckgo.mobile.android",
+            "com.UCMobile.intl"
+        )
+        if (pkg in blockedMediaAndBrowsers) {
+            return "App blocked by RM0x policy.\nUse RM0x Browser instead."
+        }
+
+        // 4. Always block APK sideloading installers
+        if (pkg == "com.android.packageinstaller" || pkg == "com.google.android.packageinstaller") {
+            return "Package installer locked.\nConnect laptop ADB to unlock."
+        }
+
+        // 5. Block ColorOS App & Permission managers unless 20s Settings helper window is active
         val blockedSystemPackages = setOf(
             "com.oplus.appmanager",
             "com.coloros.appmanager",
             "com.oplus.securitypermission",
             "com.coloros.securitypermission",
             "com.oplus.safecenter",
-            "com.coloros.safecenter",
-            "com.android.packageinstaller",
-            "com.google.android.packageinstaller"
+            "com.coloros.safecenter"
         )
-        if (pkg in blockedSystemPackages) {
+        if (pkg in blockedSystemPackages && !LockState.isSettingsWindowActive(this)) {
             return "App & Permission manager locked.\nConnect laptop ADB to unlock."
         }
 
-        // 4. Keep general Settings, About Device & Developer Options open; only block Device Admin screen
+        // 6. Inside Settings: always block Device Admin; block SubSettings unless 20s helper window is active
         if (pkg == "com.android.settings" || pkg == "com.oplus.settings" || pkg == "com.coloros.settings") {
-            if (clsRaw.lowercase().contains("deviceadmin")) {
+            val cls = clsRaw.lowercase()
+            if (cls.contains("deviceadmin")) {
                 return "Device Admin screen locked.\nConnect laptop ADB to unlock."
+            }
+            if (cls.contains("subsettings") && !LockState.isSettingsWindowActive(this)) {
+                return "Protected Settings sub-page.\nUse RM0x Guard buttons 4/5 or ADB."
             }
         }
 
@@ -323,11 +365,15 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.parseColor("#090D16")
 
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#090D16"))
+        }
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Color.parseColor("#090D16"))
-            setPadding(48, 48, 48, 48)
+            setPadding(48, 64, 48, 64)
         }
 
         val title = TextView(this).apply {
@@ -376,12 +422,36 @@ class MainActivity : Activity() {
             }
         }
 
+        val aboutBtn = Button(this).apply {
+            text = "4. Open About Device (20s Window)"
+            setOnClickListener {
+                LockState.allowSettingsWindowForSeconds(this@MainActivity, 20)
+                Toast.makeText(this@MainActivity, "Settings window open for 20s", Toast.LENGTH_SHORT).show()
+                startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
+            }
+        }
+
+        val devBtn = Button(this).apply {
+            text = "5. Open Developer Options (20s Window)"
+            setOnClickListener {
+                LockState.allowSettingsWindowForSeconds(this@MainActivity, 20)
+                try {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_SETTINGS))
+                }
+            }
+        }
+
         root.addView(title)
         root.addView(statusView)
         root.addView(adminBtn)
         root.addView(usageBtn)
         root.addView(overlayBtn)
-        setContentView(root)
+        root.addView(aboutBtn)
+        root.addView(devBtn)
+        scroll.addView(root)
+        setContentView(scroll)
     }
 
     override fun onResume() {
