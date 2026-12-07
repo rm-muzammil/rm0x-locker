@@ -1,0 +1,78 @@
+====================================================================
+RM0x LOCKDOWN, UPDATE & RECOVERY COMMANDS (OPPO / COLOROS)
+====================================================================
+
+--------------------------------------------------------------------
+0. CONNECT PHONE TO LAPTOP VIA USB ADB
+--------------------------------------------------------------------
+1. On Oppo phone: Open Settings -> top Search bar -> type "Developer options".
+2. Toggle ON "Developer options" and "USB debugging".
+3. Plug USB cable into laptop and verify connection:
+
+adb devices
+
+--------------------------------------------------------------------
+1. TEMPORARY ACCESS (UNLOCK PLAY STORE / APP MANAGEMENT / SETTINGS)
+--------------------------------------------------------------------
+# Unlock RM0x Guard for 10 minutes (auto-locks when timer ends):
+adb shell am broadcast --include-stopped-packages -a dev.guard.locker.UNLOCK -n dev.guard.locker/.AdbControlReceiver --ei minutes 10
+
+# Unlock for 30 minutes (for larger updates):
+adb shell am broadcast --include-stopped-packages -a dev.guard.locker.UNLOCK -n dev.guard.locker/.AdbControlReceiver --ei minutes 30
+
+# Re-lock immediately when finished:
+adb shell am broadcast --include-stopped-packages -a dev.guard.locker.LOCK -n dev.guard.locker/.AdbControlReceiver
+
+# REQUIRED BEFORE OPENING BANKING APPS:
+# Unplug USB cable -> open Developer options -> toggle "Developer options" OFF.
+
+--------------------------------------------------------------------
+2. REBUILD & UPDATE RM0x APPS FROM SOURCE
+--------------------------------------------------------------------
+# Update RM0x Browser:
+cd D:\Android\whitelist-browser
+.\gradlew.bat assembleDebug
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+
+# Update RM0x Guard:
+cd D:\Android\rm0x-locker
+.\gradlew.bat assembleDebug
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+
+--------------------------------------------------------------------
+3. PERMANENT REMOVAL (REMOVE RM0x & RESTORE ORIGINAL PHONE STATE)
+--------------------------------------------------------------------
+# Step A: Unlock Guard & remove Device Admin lock so it can be uninstalled
+adb shell am broadcast --include-stopped-packages -a dev.guard.locker.UNLOCK -n dev.guard.locker/.AdbControlReceiver --ei minutes 10
+adb shell dpm remove-active-admin dev.guard.locker/.AdminReceiver
+
+# Step B: Uninstall RM0x Guard and RM0x Browser
+adb uninstall dev.guard.locker
+adb uninstall dev.guard.browser
+
+# Step C: Restore all disabled / uninstalled system apps
+adb shell cmd package install-existing com.android.chrome
+adb shell pm enable com.android.chrome
+
+adb shell cmd package install-existing com.heytap.browser
+adb shell pm enable com.heytap.browser
+
+adb shell cmd package install-existing com.google.android.youtube
+adb shell pm enable com.google.android.youtube
+
+adb shell cmd package install-existing com.google.android.apps.youtube.music
+adb shell pm enable com.google.android.apps.youtube.music
+
+adb shell cmd package install-existing com.android.vending
+adb shell pm enable com.android.vending
+
+adb shell cmd package install-existing com.google.android.googlequicksearchbox
+adb shell pm enable com.google.android.googlequicksearchbox
+
+adb shell cmd package install-existing com.heytap.themestore
+adb shell pm enable com.heytap.themestore
+
+# Step D: Final cleanup on Oppo phone
+# 1. Settings -> Apps -> Default apps -> Browser app -> select "Chrome".
+# 2. Google App -> Profile icon -> Settings -> General -> turn ON "Open web pages in the app".
+# 3. Settings -> Additional settings -> Developer options -> toggle OFF.
