@@ -201,14 +201,23 @@ class AppGuardService : Service() {
         }
 
         // 2. Allow Gemini inside Google App, block Search/Discover feed UI
-        if (pkg == "com.google.android.googlequicksearchbox") {
+        val currentHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val isNightCurfew = currentHour >= 19 || currentHour < 5
+        if (isNightCurfew && (pkg == "com.android.chrome" || pkg == "com.google.android.youtube")) {
+            return "Blocked after 7:00 PM (Unlocks at 5:00 AM)"
+        }
+        if (pkg == YoutubeQuotaTracker.YT_PKG && YoutubeQuotaTracker.isLimitReached(this)) {
+            return "YouTube 1-hour daily limit (60/60 min) reached.\nUnlocks tomorrow at 5:00 AM."
+        }
+
+        if (isNightCurfew && pkg == "com.google.android.googlequicksearchbox") {
             val cls = clsRaw.lowercase()
             val isGemini = cls.contains("assistant") ||
                 cls.contains("robin") ||
                 cls.contains("bard") ||
                 cls.contains("opa") ||
                 cls.contains("voice") ||
-                cls.contains("gemini")
+                cls.contains("gemini") || cls.contains("lens")
             if (cls.isNotEmpty() && !isGemini) {
                 return "Google Search UI is locked.\nUse RM0x Browser or Gemini."
             }
@@ -216,10 +225,8 @@ class AppGuardService : Service() {
 
         // 3. Direct block on browsers and YouTube even if re-enabled
         val blockedMediaAndBrowsers = setOf(
-            "com.android.chrome",
             "com.heytap.browser",
             "com.coloros.browser",
-            "com.google.android.youtube",
             "com.google.android.apps.youtube.music",
             "org.mozilla.firefox",
             "com.brave.browser",
@@ -479,5 +486,79 @@ class MainActivity : Activity() {
             OVERLAY PERM: ${if (overlayGranted) "GRANTED" else "MISSING"}
             ACCESSIBILITY: NONE (Banking-Safe)
         """.trimIndent()
+    }
+}
+object YoutubeQuotaTracker {
+    const val YT_PKG = "com.google.android.youtube"
+    const val DAILY_LIMIT_MS = 60L * 60L * 1000L
+
+    private fun todayKey(): String {
+        return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .format(java.util.Date())
+    }
+
+    fun recordTick(context: android.content.Context, deltaMs: Long) {
+        val key = "used_${todayKey()}"
+        val prefs = context.getSharedPreferences("rm0x_yt_quota", android.content.Context.MODE_PRIVATE)
+        val updated = prefs.getLong(key, 0L) + deltaMs
+        prefs.edit().putLong(key, updated).apply()
+    }
+
+    fun getUsedTodayMs(context: android.content.Context): Long {
+        val key = "used_${todayKey()}"
+        val prefs = context.getSharedPreferences("rm0x_yt_quota", android.content.Context.MODE_PRIVATE)
+        val localMs = prefs.getLong(key, 0L)
+        val systemMs = querySystemYoutubeTodayMs(context)
+        val best = maxOf(localMs, systemMs)
+        if (best > localMs) {
+            prefs.edit().putLong(key, best).apply()
+        }
+        return best
+    }
+
+    fun isLimitReached(context: android.content.Context): Boolean {
+        return getUsedTodayMs(context) >= DAILY_LIMIT_MS
+    }
+
+    private fun querySystemYoutubeTodayMs(context: android.content.Context): Long {
+        return try {
+            val usm = context.getSystemService(android.content.Context.USAGE_STATS_SERVICE)
+                as? android.app.usage.UsageStatsManager ?: return 0L
+            val cal = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+                set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0)
+                set(java.util.Calendar.MILLISECOND, 0)
+            }
+            val startMs = cal.timeInMillis
+            val endMs = System.currentTimeMillis()
+            val events = usm.queryEvents(startMs, endMs) ?: return 0L
+            val event = android.app.usage.UsageEvents.Event()
+            var total = 0L
+            var lastResume = 0L
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                if (event.packageName == YT_PKG) {
+                    when (event.eventType) {
+                        android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED -> {
+                            if (lastResume == 0L) lastResume = event.timeStamp
+                        }
+                        android.app.usage.UsageEvents.Event.ACTIVITY_PAUSED,
+                        android.app.usage.UsageEvents.Event.ACTIVITY_STOPPED -> {
+                            if (lastResume > 0L) {
+                                total += (event.timeStamp - lastResume).coerceAtLeast(0L)
+                                lastResume = 0L
+                            }
+                        }
+                    }
+                }
+            }
+            if (lastResume > 0L) {
+                total += (endMs - lastResume).coerceAtLeast(0L)
+            }
+            total
+        } catch (_: Exception) {
+            0L
+        }
     }
 }
